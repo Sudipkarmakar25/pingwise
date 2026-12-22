@@ -14,6 +14,7 @@ type Service struct {
 	Id                  string              `json:"id" gorm:"primaryKey;default:gen_random_uuid()"`
 	OrgId               string              `json:"org_id"`
 	Name                string              `json:"name"`
+	Description         string              `json:"description"`
 	Url                 string              `json:"url"`
 	Method              string              `json:"method"`
 	AuthHeaderName      *string             `json:"auth_header_name"`

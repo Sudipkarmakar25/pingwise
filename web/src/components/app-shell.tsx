@@ -50,8 +50,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* reading the URL needs a Suspense boundary on dynamic routes */}
       <Suspense>{me?.user.must_change_password && <PasswordGate />}</Suspense>
       <header className="bg-hero">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-6 px-6">
-          <div className="flex items-center gap-4 sm:gap-8">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:gap-6 sm:px-6">
+          <div className="flex items-center gap-2 sm:gap-8">
             <Brand onDark />
             {me && (
               <Suspense fallback={<NavLinks me={me} pathname={null} />}>
@@ -99,6 +99,7 @@ function ActiveNavLinks({ me }: { me: Me }) {
 function NavLinks({ me, pathname }: { me: Me; pathname: string | null }) {
   const nav = [
     { href: "/dashboard", label: "Services", show: true },
+    { href: "/map", label: "Map", show: true },
     { href: "/users", label: "Team", show: me.user.role === "owner" },
   ];
   return (
@@ -117,7 +118,7 @@ function NavLinks({ me, pathname }: { me: Me; pathname: string | null }) {
               key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
-              className={`rounded-md px-3 py-1.5 text-sm transition-colors ${
+              className={`rounded-md px-2 py-1.5 text-sm transition-colors sm:px-3 ${
                 active ? "bg-white/10 text-hero-ink" : "text-hero-muted hover:text-hero-ink"
               }`}
             >

@@ -5,6 +5,7 @@ import (
 
 	"pingwise/cmd/api/handlers/v1/alerts"
 	"pingwise/cmd/api/handlers/v1/auth"
+	"pingwise/cmd/api/handlers/v1/maps"
 	"pingwise/cmd/api/handlers/v1/services"
 	"pingwise/cmd/api/handlers/v1/users"
 	customMiddlewares "pingwise/cmd/api/middlewares"
@@ -15,6 +16,7 @@ func RegisterHandlers(v1 *echo.Group) {
 	registerAuthHandlers(v1)
 	registerUserHandlers(v1)
 	registerServiceHandlers(v1)
+	registerMapHandlers(v1)
 }
 
 func registerAuthHandlers(v1 *echo.Group) {
@@ -53,4 +55,14 @@ func registerServiceHandlers(v1 *echo.Group) {
 	// who gets alert emails; the permission rules are in the alert service
 	serviceRoutes.GET("/:id/alerts/", alerts.GetAlertHandler().ListServiceAlerts)
 	serviceRoutes.PATCH("/:id/alerts/:userId/", alerts.GetAlertHandler().UpdateServiceAlert)
+}
+
+func registerMapHandlers(v1 *echo.Group) {
+	mapRoutes := v1.Group("/map", customMiddlewares.AuthTokenMiddleware)
+	canEdit := customMiddlewares.RoleMiddleware(enums.UserRoleOwner, enums.UserRoleEditor)
+
+	mapRoutes.GET("/", maps.GetMapHandler().GetMap)
+	mapRoutes.POST("/dependencies/", maps.GetMapHandler().CreateDependency, canEdit)
+	mapRoutes.DELETE("/dependencies/:id/", maps.GetMapHandler().DeleteDependency, canEdit)
+	mapRoutes.PATCH("/nodes/", maps.GetMapHandler().UpdateNodes, canEdit)
 }

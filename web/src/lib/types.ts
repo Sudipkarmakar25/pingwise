@@ -30,6 +30,7 @@ export type Service = {
   id: string;
   org_id: string;
   name: string;
+  description: string;
   url: string;
   method: "GET" | "POST" | "HEAD";
   auth_header_name: string | null;
@@ -116,3 +117,19 @@ export type OrgStats = {
   to_day: string;
   services: Record<string, StatsSummary>;
 };
+
+export type MapColor = "blue" | "pink" | "cyan" | "violet" | "brown" | "indigo" | "fuchsia" | "slate";
+
+// Where a service sits on the service map. x and y are null until someone arranges the map.
+export type ServiceMapNode = { service_id: string; x: number | null; y: number | null; color: MapColor };
+
+// service_id depends on depends_on_id, so it is affected when depends_on_id goes down
+export type ServiceDependency = {
+  id: string;
+  service_id: string;
+  depends_on_id: string;
+  created_by: string;
+  created_at: string;
+};
+
+export type ServiceMap = { nodes: ServiceMapNode[]; dependencies: ServiceDependency[] };

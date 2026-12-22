@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"pingwise/common/custom"
+	"pingwise/common/database"
 	"pingwise/common/encryption"
 	"pingwise/common/logger"
 	"pingwise/internal/models"
@@ -16,6 +17,7 @@ import (
 	"pingwise/internal/repo/alert_subscription_repo"
 	"pingwise/internal/repo/check_result_repo"
 	"pingwise/internal/repo/daily_stats_repo"
+	"pingwise/internal/repo/service_map_repo"
 	"pingwise/internal/repo/service_repo"
 	"pingwise/internal/service"
 )
@@ -52,6 +54,7 @@ type MonitorService struct {
 	dailyStatsRepo  *daily_stats_repo.DailyStatsRepo
 	checkResultRepo *check_result_repo.CheckResultRepo
 	alertRepo       *alert_subscription_repo.AlertSubscriptionRepo
+	serviceMapRepo  *service_map_repo.ServiceMapRepo
 }
 
 var (
@@ -66,6 +69,7 @@ func GetMonitorService() Api {
 			dailyStatsRepo:  daily_stats_repo.GetDailyStatsRepo(),
 			checkResultRepo: check_result_repo.GetCheckResultRepo(),
 			alertRepo:       alert_subscription_repo.GetAlertSubscriptionRepo(),
+			serviceMapRepo:  service_map_repo.GetServiceMapRepo(),
 		}
 	})
 	return monitorService
@@ -86,6 +90,7 @@ func (s *MonitorService) CreateService(ctx custom.Context, req *CreateServiceReq
 	svc := &models.Service{
 		OrgId:            ctx.GetOrgId(),
 		Name:             strings.TrimSpace(req.Name),
+		Description:      strings.TrimSpace(req.Description),
 		Url:              req.Url,
 		Method:           method,
 		CustomHeaders:    req.CustomHeaders,
@@ -114,8 +119,17 @@ func (s *MonitorService) CreateService(ctx custom.Context, req *CreateServiceReq
 		svc.AuthKeyVersion = &keyVersion
 	}
 
-	if repoErr := s.serviceRepo.Create(ctx, svc); repoErr != nil {
-		return nil, service.HandleRepoErr(repoErr)
+	txErr := database.WithTransaction(ctx, func() error {
+		if repoErr := s.serviceRepo.Create(ctx, svc); repoErr != nil {
+			return repoErr
+		}
+		if repoErr := s.serviceMapRepo.CreateNode(ctx, svc.Id, svc.OrgId); repoErr != nil {
+			return repoErr
+		}
+		return nil
+	})
+	if txErr != nil {
+		return nil, service.HandleErr(txErr)
 	}
 	// owners get alerts by default; everyone else starts with them off
 	return newServiceResponse(svc, ctx.GetUser().Role == enums.UserRoleOwner), nil
@@ -265,6 +279,9 @@ func (s *MonitorService) UpdateService(ctx custom.Context, req *UpdateServiceReq
 	if req.Name != nil {
 		updates["name"] = strings.TrimSpace(*req.Name)
 	}
+	if req.Description != nil {
+		updates["description"] = strings.TrimSpace(*req.Description)
+	}
 	if req.Url != nil {
 		updates["url"] = *req.Url
 	}
@@ -375,8 +392,20 @@ func (s *MonitorService) DeleteService(ctx custom.Context, req *ServiceIdRequest
 	if _, repoErr := s.serviceRepo.GetByIdAndOrgId(ctx, req.Id, ctx.GetOrgId()); repoErr != nil {
 		return service.HandleRepoErr(repoErr)
 	}
-	if repoErr := s.serviceRepo.SoftDelete(ctx, req.Id, ctx.GetOrgId()); repoErr != nil {
-		return service.HandleRepoErr(repoErr)
+	txErr := database.WithTransaction(ctx, func() error {
+		if repoErr := s.serviceMapRepo.LockOrg(ctx, ctx.GetOrgId()); repoErr != nil {
+			return repoErr
+		}
+		if repoErr := s.serviceRepo.SoftDelete(ctx, req.Id, ctx.GetOrgId()); repoErr != nil {
+			return repoErr
+		}
+		if repoErr := s.serviceMapRepo.RemoveService(ctx, req.Id, ctx.GetOrgId()); repoErr != nil {
+			return repoErr
+		}
+		return nil
+	})
+	if txErr != nil {
+		return service.HandleErr(txErr)
 	}
 	return nil
 }

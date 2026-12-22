@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 const SESSION_COOKIE = "pw_session";
-const APP_PATHS = ["/dashboard", "/services", "/users", "/account"];
+const APP_PATHS = ["/dashboard", "/services", "/map", "/users", "/account"];
 const AUTH_PATHS = ["/login", "/signup"];
 
 // Optimistic check on the cookie only. The Go API still validates the token on every call,
@@ -23,5 +23,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/services/:path*", "/users/:path*", "/account/:path*", "/login", "/signup"],
+  matcher: ["/dashboard/:path*", "/services/:path*", "/map/:path*", "/users/:path*", "/account/:path*", "/login", "/signup"],
 };

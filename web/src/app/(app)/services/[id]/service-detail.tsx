@@ -113,6 +113,7 @@ export function ServiceDetailView() {
           <p className="mt-1 truncate font-mono text-sm text-muted">
             {service.method} {service.url}
           </p>
+          {service.description && <p className="mt-2 max-w-2xl text-sm break-words">{service.description}</p>}
         </div>
         <div className="flex gap-2">
           <NotifyButton serviceId={service.id} notify={service.notify} onChange={setNotify} />

@@ -4,20 +4,22 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useMe } from "@/components/app-shell";
 import { NotifyButton } from "@/components/notify-button";
-import { displayStatus, StatusBadge } from "@/components/status-badge";
-import type { DisplayStatus } from "@/components/status-badge";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { UptimeBars } from "@/components/uptime-bars";
 import { slotsFromDailyStats } from "@/lib/slots";
 import { api, ApiError } from "@/lib/api";
 import { exactTime, milliseconds, percent, relativeTime } from "@/lib/format";
-import type { OrgStats, Service } from "@/lib/types";
+import { displayStatus } from "@/components/status-badge";
+import { affectedBy } from "@/lib/service-map";
+import type { OrgStats, Service, ServiceMap } from "@/lib/types";
+import { mapStatus, MapStatusBadge } from "../map/map-status";
+import type { MapStatus } from "../map/map-status";
 
-type Data = { services: Service[]; stats: OrgStats; loadedAt: string };
+type Data = { services: Service[]; stats: OrgStats; map: ServiceMap; loadedAt: string };
 
 // Services that need attention come first
-const statusOrder: Record<DisplayStatus, number> = { down: 0, unknown: 1, up: 2, paused: 3 };
+const statusOrder: Record<MapStatus, number> = { down: 0, at_risk: 1, unknown: 2, up: 3, paused: 4 };
 
 export function DashboardView() {
   const { me } = useMe();
@@ -29,8 +31,12 @@ export function DashboardView() {
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [services, stats] = await Promise.all([api<Service[]>("/services"), api<OrgStats>("/services/stats")]);
-      setData({ services, stats, loadedAt: new Date().toISOString() });
+      const [services, stats, map] = await Promise.all([
+        api<Service[]>("/services"),
+        api<OrgStats>("/services/stats"),
+        api<ServiceMap>("/map"),
+      ]);
+      setData({ services, stats, map, loadedAt: new Date().toISOString() });
       setError(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong. Try again.");
@@ -53,10 +59,11 @@ export function DashboardView() {
   }, []);
 
   const canEdit = me?.user.role === "owner" || me?.user.role === "editor";
+  // services that depend on one that is down show as "At risk", the same as on the map
+  const affected = affectedBy(data?.services ?? [], data?.map.dependencies ?? []);
+  const statusOf = (service: Service) => mapStatus(service, affected.has(service.id));
   const services = [...(data?.services ?? [])].sort(
-    (a, b) =>
-      statusOrder[displayStatus(a.current_status, a.is_active)] -
-        statusOrder[displayStatus(b.current_status, b.is_active)] || a.name.localeCompare(b.name),
+    (a, b) => statusOrder[statusOf(a)] - statusOrder[statusOf(b)] || a.name.localeCompare(b.name),
   );
 
   return (
@@ -106,12 +113,14 @@ export function DashboardView() {
 
       {data && services.length > 0 && (
         <>
-          <Summary services={services} />
+          <HealthBanner statuses={services.map(statusOf)} />
+          <Summary services={services} statuses={services.map(statusOf)} stats={data.stats} />
           <ul className="mt-4 space-y-3">
             {services.map((service) => (
               <ServiceRow
                 key={service.id}
                 service={service}
+                status={statusOf(service)}
                 stats={data.stats}
                 now={new Date(data.loadedAt).getTime()}
                 canEdit={canEdit}
@@ -125,21 +134,57 @@ export function DashboardView() {
   );
 }
 
-function Summary({ services }: { services: Service[] }) {
-  const counts = { up: 0, down: 0, unknown: 0, paused: 0 };
-  for (const s of services) counts[displayStatus(s.current_status, s.is_active)]++;
-  const items: [string, number, string][] = [
-    ["Down", counts.down, counts.down > 0 ? "text-down-ink" : ""],
-    ["Up", counts.up, ""],
-    ["Pending", counts.unknown, ""],
-    ["Paused", counts.paused, ""],
+// HealthBanner answers "is everything all right?" before any detail
+function HealthBanner({ statuses }: { statuses: MapStatus[] }) {
+  const count = (status: MapStatus) => statuses.filter((s) => s === status).length;
+  const down = count("down");
+  const atRisk = count("at_risk");
+  const [tone, dot, title, detail] =
+    down > 0
+      ? [
+          "border-down/30 bg-down-soft text-down-ink",
+          "bg-down",
+          `${down} ${down === 1 ? "service is" : "services are"} down`,
+          atRisk > 0 ? `${atRisk} more ${atRisk === 1 ? "depends" : "depend"} on what is down.` : "Check the details below.",
+        ]
+      : count("up") === 0
+        ? ["border-line bg-surface text-ink", "bg-nodata", "Waiting for results", "No service has passed a check yet."]
+        : [
+            "border-up/30 bg-up-soft text-up-ink",
+            "bg-up",
+            "All systems operational",
+            count("unknown") > 0 ? "Some services are waiting for their first check." : "Every active service passed its latest check.",
+          ];
+  return (
+    <div role="status" className={`mt-6 flex items-center gap-4 rounded-xl border px-5 py-4 ${tone}`}>
+      <span className={`h-3 w-3 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
+      <div>
+        <h2 className="font-semibold">{title}</h2>
+        <p className="text-sm">{detail}</p>
+      </div>
+    </div>
+  );
+}
+
+function Summary({ services, statuses, stats }: { services: Service[]; statuses: MapStatus[]; stats: OrgStats }) {
+  const average = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
+  const uptime = average(services.flatMap((s) => stats.services[s.id]?.uptime_percentage ?? []));
+  const response = average(services.flatMap((s) => (s.is_active ? (s.last_response_time_ms ?? []) : [])));
+  const down = statuses.filter((s) => s === "down").length;
+  // an at-risk service still passes its own checks, so it counts as up
+  const up = services.filter((s) => displayStatus(s.current_status, s.is_active) === "up").length;
+  const items: [string, string, string][] = [
+    ["Up", `${up} of ${services.length}`, ""],
+    ["Down", String(down), down > 0 ? "text-down-ink" : ""],
+    ["Average uptime, 90 days", percent(uptime), ""],
+    ["Average response", milliseconds(response === null ? null : Math.round(response)), ""],
   ];
   return (
-    <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {items.map(([label, count, tone]) => (
+    <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {items.map(([label, value, tone]) => (
         <div key={label} className="rounded-lg border border-line bg-surface px-4 py-3">
           <dt className="text-sm text-muted">{label}</dt>
-          <dd className={`mt-0.5 font-mono text-2xl font-medium ${tone}`}>{count}</dd>
+          <dd className={`mt-0.5 font-mono text-2xl font-medium ${tone}`}>{value}</dd>
         </div>
       ))}
     </dl>
@@ -148,18 +193,19 @@ function Summary({ services }: { services: Service[] }) {
 
 function ServiceRow({
   service,
+  status,
   stats,
   now,
   canEdit,
   onNotifyChange,
 }: {
   service: Service;
+  status: MapStatus;
   stats: OrgStats;
   now: number;
   canEdit: boolean;
   onNotifyChange: (serviceId: string, notify: boolean) => void;
 }) {
-  const status = displayStatus(service.current_status, service.is_active);
   const summary = stats.services[service.id];
   return (
     <li className="group relative rounded-xl border border-line bg-surface p-4 transition hover:border-muted/50 hover:shadow-sm sm:p-5">
@@ -173,8 +219,9 @@ function ServiceRow({
             >
               {service.name}
             </Link>
-            <StatusBadge status={status} />
+            <MapStatusBadge status={status} />
           </div>
+          {service.description && <p className="mt-1 truncate text-sm text-muted">{service.description}</p>}
         </div>
         <dl className="grid w-full grid-cols-3 gap-x-6 text-sm sm:w-auto sm:text-right">
           <div>

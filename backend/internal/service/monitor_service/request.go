@@ -2,6 +2,7 @@ package monitor_service
 
 type CreateServiceRequest struct {
 	Name             string            `json:"name" validate:"required,max=100"`
+	Description      string            `json:"description" validate:"omitempty,max=300"`
 	Url              string            `json:"url" validate:"required,http_url,max=2000"`
 	Method           string            `json:"method" validate:"omitempty,oneof=GET POST HEAD"`
 	AuthHeaderName   string            `json:"auth_header_name" validate:"omitempty,max=100"`
@@ -20,6 +21,7 @@ type CreateServiceRequest struct {
 type UpdateServiceRequest struct {
 	Id               string            `param:"id" validate:"required,uuid"`
 	Name             *string           `json:"name" validate:"omitnil,min=1,max=100"`
+	Description      *string           `json:"description" validate:"omitnil,max=300"`
 	Url              *string           `json:"url" validate:"omitnil,http_url,max=2000"`
 	Method           *string           `json:"method" validate:"omitnil,oneof=GET POST HEAD"`
 	AuthHeaderName   *string           `json:"auth_header_name" validate:"omitnil,max=100"`

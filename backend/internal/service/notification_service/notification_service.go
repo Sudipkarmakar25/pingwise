@@ -8,9 +8,11 @@ import (
 
 	"pingwise/common/custom"
 	"pingwise/common/email"
+	"pingwise/internal/models"
 	"pingwise/internal/models/enums"
 	"pingwise/internal/repo"
 	"pingwise/internal/repo/alert_subscription_repo"
+	"pingwise/internal/repo/service_map_repo"
 	"pingwise/internal/repo/service_repo"
 	"pingwise/internal/service"
 )
@@ -40,6 +42,7 @@ type Api interface {
 type NotificationService struct {
 	serviceRepo           *service_repo.ServiceRepo
 	alertSubscriptionRepo *alert_subscription_repo.AlertSubscriptionRepo
+	serviceMapRepo        *service_map_repo.ServiceMapRepo
 }
 
 var (
@@ -52,13 +55,14 @@ func GetNotificationService() Api {
 		notificationService = &NotificationService{
 			serviceRepo:           service_repo.GetServiceRepo(),
 			alertSubscriptionRepo: alert_subscription_repo.GetAlertSubscriptionRepo(),
+			serviceMapRepo:        service_map_repo.GetServiceMapRepo(),
 		}
 	})
 	return notificationService
 }
 
-// BuildAlertEmails returns one email for every member who gets alerts for the service.
-// It returns none when the service was deleted in the meantime.
+// BuildAlertEmails returns one email for every member who gets alerts for the service or for one
+// that depends on it. It returns none when the service was deleted in the meantime.
 func (s *NotificationService) BuildAlertEmails(ctx custom.Context, alert *Alert) ([]Email, *service.Error) {
 	svc, repoErr := s.serviceRepo.GetByIdAndOrgId(ctx, alert.ServiceId, alert.OrgId)
 	if repoErr != nil {
@@ -67,9 +71,13 @@ func (s *NotificationService) BuildAlertEmails(ctx custom.Context, alert *Alert)
 		}
 		return nil, service.HandleRepoErr(repoErr)
 	}
-	recipients, repoErr := s.alertSubscriptionRepo.ListRecipients(ctx, svc.Id, svc.OrgId)
+	dependents, repoErr := s.serviceMapRepo.ListDependents(ctx, svc.Id, svc.OrgId)
 	if repoErr != nil {
 		return nil, service.HandleRepoErr(repoErr)
+	}
+	recipients, serviceErr := s.listRecipients(ctx, svc, dependents)
+	if serviceErr != nil {
+		return nil, serviceErr
 	}
 
 	when := alert.CheckedAt.UTC().Format("2 Jan 2006, 15:04 UTC")
@@ -91,16 +99,47 @@ func (s *NotificationService) BuildAlertEmails(ctx custom.Context, alert *Alert)
 		}
 		fmt.Fprintf(&body, "Up since: %s\n", when)
 	}
+	if len(dependents) > 0 {
+		names := make([]string, 0, len(dependents))
+		for _, dependent := range dependents {
+			names = append(names, dependent.Name)
+		}
+		label := "May affect"
+		if alert.Status != enums.ServiceStatusDown {
+			label = "Services that depend on it"
+		}
+		fmt.Fprintf(&body, "\n%s: %s\n", label, strings.Join(names, ", "))
+	}
 	if appUrl := email.AppUrl(); appUrl != "" {
 		fmt.Fprintf(&body, "\nView service: %s/services/%s\n", appUrl, svc.Id)
 	}
-	body.WriteString("\n--\nYou get this email because alerts are turned on for you for this service in Pingwise.\n")
+	body.WriteString("\n--\nYou get this email because alerts are turned on for you for this service, or one that depends on it, in Pingwise.\n")
 
 	emails := make([]Email, 0, len(recipients))
 	for _, user := range recipients {
 		emails = append(emails, Email{To: user.Email, Subject: subject, Body: body.String()})
 	}
 	return emails, nil
+}
+
+// listRecipients returns each member once, however many of the services they get alerts for
+func (s *NotificationService) listRecipients(ctx custom.Context, svc *models.Service,
+	dependents []models.Service) ([]models.User, *service.Error) {
+	var recipients []models.User
+	seen := map[string]bool{}
+	for _, current := range append([]models.Service{*svc}, dependents...) {
+		users, repoErr := s.alertSubscriptionRepo.ListRecipients(ctx, current.Id, svc.OrgId)
+		if repoErr != nil {
+			return nil, service.HandleRepoErr(repoErr)
+		}
+		for _, user := range users {
+			if !seen[user.Id] {
+				seen[user.Id] = true
+				recipients = append(recipients, user)
+			}
+		}
+	}
+	return recipients, nil
 }
 
 // failureReason turns the stored error code into a sentence

@@ -21,6 +21,7 @@ type HeaderRow = { id: number; name: string; value: string };
 
 type FormState = {
   name: string;
+  description: string;
   url: string;
   method: Service["method"];
   expectedStatus: string;
@@ -39,6 +40,7 @@ let nextRowId = 1;
 function initialState(service?: Service): FormState {
   return {
     name: service?.name ?? "",
+    description: service?.description ?? "",
     url: service?.url ?? "",
     method: service?.method ?? "GET",
     expectedStatus: String(service?.expected_status ?? 200),
@@ -83,6 +85,7 @@ function validate(form: FormState): Record<string, string> {
 function payload(form: FormState, service?: Service) {
   const body: Record<string, unknown> = {
     name: form.name.trim(),
+    description: form.description.trim(),
     url: form.url.trim(),
     method: form.method,
     expected_status: Number(form.expectedStatus),
@@ -106,12 +109,22 @@ function payload(form: FormState, service?: Service) {
   return body;
 }
 
-export function ServiceForm({ service }: { service?: Service }) {
+// onSaved and onCancel replace the default of going to another page, for use inside a dialog
+export function ServiceForm({
+  service,
+  onSaved,
+  onCancel,
+}: {
+  service?: Service;
+  onSaved?: () => void;
+  onCancel?: () => void;
+}) {
   const router = useRouter();
   const [form, setForm] = useState(() => initialState(service));
   const [clientErrors, setClientErrors] = useState<Record<string, string>>({});
   const { pending, formError, fieldErrors, submit, setError } = useFormSubmit({
     name: "Enter a name, up to 100 characters.",
+    description: "The description can be up to 300 characters.",
     url: "Enter a full URL starting with http:// or https://, up to 2,000 characters.",
     method: "Choose GET, POST or HEAD.",
     expected_status: "Enter a status code between 100 and 599.",
@@ -150,7 +163,8 @@ export function ServiceForm({ service }: { service?: Service }) {
             const created = await api<Service>("/services", { method: "POST", body: payload(form) });
             // the page is kept when you leave it, so clear it for the next service, token included
             setForm(initialState());
-            router.push(`/services/${created.id}`);
+            if (onSaved) onSaved();
+            else router.push(`/services/${created.id}`);
           }
         })
       }
@@ -171,6 +185,16 @@ export function ServiceForm({ service }: { service?: Service }) {
           maxLength={100}
           error={errors.name}
           autoFocus={!service}
+        />
+        <Field
+          label="Description (optional)"
+          name="description"
+          value={form.description}
+          onChange={(e) => set("description", e.target.value)}
+          placeholder="Takes card payments for the shop"
+          maxLength={300}
+          hint="Shown on the service map, so your team knows what this service does."
+          error={errors.description}
         />
         <div className="grid gap-5 sm:grid-cols-[8rem_1fr]">
           <SelectField
@@ -324,9 +348,15 @@ export function ServiceForm({ service }: { service?: Service }) {
         <Button type="submit" variant="primary" disabled={pending}>
           {pending ? "Saving…" : service ? "Save changes" : "Add service"}
         </Button>
-        <ButtonLink href={service ? `/services/${service.id}` : "/dashboard"} variant="ghost">
-          Cancel
-        </ButtonLink>
+        {onCancel ? (
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        ) : (
+          <ButtonLink href={service ? `/services/${service.id}` : "/dashboard"} variant="ghost">
+            Cancel
+          </ButtonLink>
+        )}
         {service && <span className="text-sm text-muted">Saving restarts the count of consecutive failures.</span>}
       </div>
     </form>
